@@ -2,8 +2,8 @@ import numpy as np
 import time
 import warnings
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.model_selection import train_test_split
 from graphviz import Digraph
+from .data_split import split_data
 from .visualization import encode_image
 
 def train_rf_reg(
@@ -17,9 +17,8 @@ def train_rf_reg(
     numeric = df.select_dtypes(include='number')
     features = numeric.drop(columns=[target]).values.astype(float)
     y       = numeric[target].values.astype(float)
-    Xtr, Xte, ytr, yte = train_test_split(
-        features, y, test_size=0.2, random_state=seed
-    )
+    split = split_data(features, y, seed=seed)
+    Xtr, ytr = split.train
     if n_estimators < 1:
         raise ValueError("n_estimators must be greater than zero")
 
@@ -72,7 +71,7 @@ def train_rf_reg(
         'avg_depth': float(np.mean(depths)) if depths else float('nan'),
         'avg_nodes': float(np.mean(nodes))  if nodes  else float('nan'),
     }
-    return rf, Xtr, Xte, ytr, yte, stats
+    return rf, split, stats
 
 def create_rf_flowchart_full_reg(
     rf_model, example_vec, feature_names, max_trees=5,

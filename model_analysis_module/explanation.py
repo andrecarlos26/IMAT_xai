@@ -20,7 +20,7 @@ PROMPT_TEMPLATES = {
         "ops_admin": (
             "Explique para um público técnico-prático, de forma direta, objetiva e bem fundamentada.\n"
             "Toda afirmação relevante deve ser sustentada explicitamente por evidências do contexto "
-            "(métricas, histórico de treino/teste, hiperparâmetros e comportamento observado).\n"
+            "(métricas, histórico de treino e validação, hiperparâmetros e comportamento observado).\n"
             "Use um arcabouço teórico enxuto e aplicável, como generalização, viés-variância, "
             "overfitting/underfitting, calibração, sensibilidade/especificidade, precisão/recall e "
             "representatividade dos dados, sempre que fizer sentido.\n"
@@ -82,13 +82,13 @@ PROMPT_TEMPLATES = {
         "ops_admin": (
             "Explain for a technical-practical audience in a direct, objective, and well-grounded way.\n"
             "Every relevant claim must be explicitly supported by evidence from the context "
-            "(metrics, training/test history, hyperparameters, and observed behavior).\n"
+            "(metrics, training and validation history, hyperparameters, and observed behavior).\n"
             "Use a concise but solid theoretical frame whenever applicable, such as generalization, "
             "bias-variance, overfitting/underfitting, calibration, sensitivity/specificity, precision/recall, "
             "and data representativeness.\n"
             "Structure the answer in useful short blocks, covering this order:\n"
             "1) MODEL LOGIC: how the model transforms inputs into the final output, in a self-contained way;\n"
-            "2) TEST EVIDENCE: metric interpretation and available training/test evidence tied directly to the data;\n"
+            "2) TEST EVIDENCE: metric interpretation and available training, validation and test evidence tied directly to the data;\n"
             "3) OPERATIONAL READINESS: a short verdict with confidence level and conditions;\n"
             "4) LIMITATIONS AND RISKS: based only on observable signals from the context;\n"
             "5) PRIORITIZED IMPROVEMENTS: each one with a technical/theoretical rationale.\n"
@@ -173,7 +173,7 @@ def compose_prompt(
             f"{objective if objective else '(not provided)'}\n\n"
             "FRONTEND SETTINGS AND HYPERPARAMETERS:\n"
             f"{ctx_frontend}\n\n"
-            "TRAINING / TEST INFORMATION:\n"
+            "TRAINING / VALIDATION / TEST INFORMATION:\n"
             f"{ctx_train}\n"
         )
 
@@ -187,7 +187,7 @@ def compose_prompt(
             "=========================================\n\n"
             "Final instructions:\n"
             "- Use ONLY the information from the context; do not invent data.\n"
-            "- Ground every important conclusion in explicit evidence from the context (metrics, training/test history, settings, or observed model behavior).\n"
+            "- Ground every important conclusion in explicit evidence from the context (metrics, training and validation history, settings, or observed model behavior).\n"
             "- When you make a technical inference, label it as an inference; when information is missing, state the gap clearly.\n"
             "- Use an appropriate theoretical frame whenever relevant, such as generalization, bias-variance, overfitting/underfitting, calibration, decision threshold effects, class imbalance, robustness, and representativeness.\n"
             "- Adapt the terminology to what appears in the context (trees, filters, neurons, rules, thresholds, etc.).\n"
@@ -211,7 +211,7 @@ def compose_prompt(
         f"{objective if objective else '(não informado)'}\n\n"
         "CONFIGURAÇÕES E HIPERPARÂMETROS (frontend):\n"
         f"{ctx_frontend}\n\n"
-        "INFORMAÇÕES DO TREINAMENTO/TESTE:\n"
+        "INFORMAÇÕES DE TREINO, VALIDAÇÃO E TESTE:\n"
         f"{ctx_train}\n"
     )
 
@@ -225,7 +225,7 @@ def compose_prompt(
         "===========================================\n\n"
         "Instruções finais:\n"
         "- Use SOMENTE as informações do contexto; não invente dados.\n"
-        "- Sustente cada conclusão importante com evidências explícitas do contexto (métricas, histórico de treino/teste, configurações ou comportamento observado do modelo).\n"
+        "- Sustente cada conclusão importante com evidências explícitas do contexto (métricas, histórico de treino e validação, configurações ou comportamento observado do modelo).\n"
         "- Quando fizer uma inferência técnica, sinalize que é inferência; quando faltar informação, explicite a lacuna.\n"
         "- Use arcabouço teórico pertinente sempre que couber, como generalização, viés-variância, overfitting/underfitting, calibração, efeitos de threshold, desbalanceamento, robustez e representatividade dos dados.\n"
         "- Adapte a terminologia ao que aparece no contexto (árvores, filtros, neurônios, regras, limiares etc.).\n"
@@ -288,7 +288,7 @@ def compose_short_prompt(
             f"{objective if objective else '(not provided)'}\n\n"
             "FRONTEND SETTINGS AND HYPERPARAMETERS:\n"
             f"{ctx_frontend}\n\n"
-            "TRAINING / TEST INFORMATION:\n"
+            "TRAINING / VALIDATION / TEST INFORMATION:\n"
             f"{ctx_train}\n"
         )
         if style == "custom" or style_custom:
@@ -319,7 +319,7 @@ def compose_short_prompt(
         f"{objective if objective else '(não informado)'}\n\n"
         "CONFIGURAÇÕES E HIPERPARÂMETROS:\n"
         f"{ctx_frontend}\n\n"
-        "INFORMAÇÕES DO TREINAMENTO/TESTE:\n"
+        "INFORMAÇÕES DE TREINO, VALIDAÇÃO E TESTE:\n"
         f"{ctx_train}\n"
     )
     if style == "custom" or style_custom:

@@ -68,7 +68,7 @@ def _labels(language: str) -> Dict[str, str]:
             "loss": "Loss",
             "tree": "Number of trees",
             "train_mse": "Training MSE",
-            "test_mse": "Test MSE",
+            "validation_mse": "Validation MSE",
             "feature_importance": "Feature importance",
             "importance": "Importance",
             "feature": "Feature",
@@ -95,7 +95,7 @@ def _labels(language: str) -> Dict[str, str]:
         "loss": "Loss",
         "tree": "Número de árvores",
         "train_mse": "MSE de treino",
-        "test_mse": "MSE de teste",
+        "validation_mse": "MSE de validação",
         "feature_importance": "Importância das features",
         "importance": "Importância",
         "feature": "Feature",
@@ -255,8 +255,8 @@ def random_forest_tree_curve(
     rf_model: Any,
     X_train: np.ndarray,
     y_train: np.ndarray,
-    X_test: np.ndarray,
-    y_test: np.ndarray,
+    X_validation: np.ndarray,
+    y_validation: np.ndarray,
     language: str = "pt",
 ) -> ExplainabilityArtifact:
     labels = _labels(language)
@@ -264,7 +264,7 @@ def random_forest_tree_curve(
     if not estimators:
         return ExplainabilityArtifact(
             key="rf_tree_curve",
-            title=f"{labels['train_mse']} vs. {labels['test_mse']}",
+            title=f"{labels['train_mse']} vs. {labels['validation_mse']}",
             description=labels["not_applicable"],
             summary={"available": False},
             kind="training_curve",
@@ -273,44 +273,44 @@ def random_forest_tree_curve(
     max_points = min(len(estimators), 80)
     step = max(1, len(estimators) // max_points)
     train_sum = np.zeros(len(X_train), dtype=float)
-    test_sum = np.zeros(len(X_test), dtype=float)
+    validation_sum = np.zeros(len(X_validation), dtype=float)
     train_mse: List[float] = []
-    test_mse: List[float] = []
+    validation_mse: List[float] = []
     counts: List[int] = []
 
     for i, estimator in enumerate(estimators, start=1):
         train_sum += estimator.predict(X_train)
-        test_sum += estimator.predict(X_test)
+        validation_sum += estimator.predict(X_validation)
         if i == 1 or i == len(estimators) or i % step == 0:
             counts.append(i)
             train_mse.append(float(mean_squared_error(y_train, train_sum / i)))
-            test_mse.append(float(mean_squared_error(y_test, test_sum / i)))
+            validation_mse.append(float(mean_squared_error(y_validation, validation_sum / i)))
 
     fig, ax = plt.subplots(figsize=(7.6, 4.4))
     ax.plot(counts, train_mse, marker="o", label=labels["train_mse"])
-    ax.plot(counts, test_mse, marker="o", label=labels["test_mse"])
-    ax.set_title(f"{labels['train_mse']} vs. {labels['test_mse']}")
+    ax.plot(counts, validation_mse, marker="o", label=labels["validation_mse"])
+    ax.set_title(f"{labels['train_mse']} vs. {labels['validation_mse']}")
     ax.set_xlabel(labels["tree"])
     ax.set_ylabel("MSE")
     ax.legend()
     ax.grid(True, alpha=0.3)
 
-    best_idx = int(np.nanargmin(test_mse))
+    best_idx = int(np.nanargmin(validation_mse))
     return ExplainabilityArtifact(
         key="rf_tree_curve",
-        title=f"{labels['train_mse']} vs. {labels['test_mse']}",
+        title=f"{labels['train_mse']} vs. {labels['validation_mse']}",
         description=(
-            "Acompanha o erro à medida que novas árvores entram no ensemble, substituindo a curva de loss em modelos sem épocas."
+            "Compara o erro de treino e de validação à medida que mais árvores entram na floresta."
             if not (language or "").lower().startswith("en")
-            else "Tracks error as trees are added to the ensemble, replacing the loss curve for models without epochs."
+            else "Compares training and validation errors as more trees are added to the forest."
         ),
         image=_encode_figure(fig),
         summary={
             "available": True,
             "best_tree_count": counts[best_idx],
-            "best_test_mse": test_mse[best_idx],
+            "best_validation_mse": validation_mse[best_idx],
             "final_train_mse": train_mse[-1],
-            "final_test_mse": test_mse[-1],
+            "final_validation_mse": validation_mse[-1],
         },
         kind="training_curve",
     )

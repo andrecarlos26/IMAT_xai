@@ -2,7 +2,6 @@
 import re
 import numpy as np
 import graphviz
-from sklearn.model_selection import train_test_split
 
 import tensorflow as tf
 from tensorflow.keras.preprocessing.text import Tokenizer
@@ -10,7 +9,7 @@ from tensorflow.keras.preprocessing.sequence import pad_sequences
 from tensorflow.keras.models import Sequential
 from tensorflow.keras.layers import Embedding, Conv1D, Conv2D, MaxPooling2D, Flatten, GlobalMaxPooling1D, Dense, Dropout, InputLayer
 
-from .utils import set_seed
+from .data_split import DataSplit, split_data
 from .visualization import encode_image
 
 # --- pré-processamento simples (alinha com o exemplo) ---
@@ -26,20 +25,28 @@ def clean_text(text: str) -> str:
     text = _digits.sub('', text)
     return text.lower().strip()
 
-def prepare_text_data(df, text_col, target_col, vocab_size, maxlen, seed=None, test_size=0.2):
-    X_text_raw = df[text_col].astype(str).fillna('')
-    y = df[target_col].astype(int).values
-
-    X_clean = X_text_raw.apply(clean_text).values
+def prepare_text_data(df, text_col, target_col, vocab_size, maxlen, seed=None):
+    texts = df[text_col].fillna('').astype(str).to_numpy()
+    y = df[target_col].astype(int).to_numpy()
+    raw = split_data(texts, y, seed=seed, stratify=True)
     tok = Tokenizer(num_words=vocab_size, oov_token='<OOV>')
-    tok.fit_on_texts(X_clean)
-    seqs = tok.texts_to_sequences(X_clean)
-    X = pad_sequences(seqs, maxlen=maxlen, padding='post')
 
-    Xtr, Xte, ytr, yte, raw_tr, raw_te = train_test_split(
-        X, y, X_text_raw.values, test_size=test_size, random_state=seed, stratify=y
+    def encode(part, *, fit=False):
+        rows, labels = part
+        cleaned = [clean_text(text) for text in rows]
+        if fit:
+            tok.fit_on_texts(cleaned)
+        sequences = tok.texts_to_sequences(cleaned)
+        return pad_sequences(sequences, maxlen=maxlen, padding='post'), labels
+
+    # Vocabulary and word frequencies must only reflect training examples.
+    split = DataSplit(
+        train=encode(raw.train, fit=True),
+        validation=encode(raw.validation),
+        test=encode(raw.test),
     )
-    return tok, Xtr, Xte, ytr, yte, raw_te
+    return tok, split, raw.test[0]
+
 
 def build_cnn_text_model(vocab_size, embed_dim, filters, kernel_size, dense_units):
     model = Sequential([
@@ -54,51 +61,50 @@ def build_cnn_text_model(vocab_size, embed_dim, filters, kernel_size, dense_unit
 
 
 # --- CNN para imagens (.npz: x_train/y_train/x_test/y_test ou x/y) ---
-def load_image_npz(file_obj, seed=None, test_size=0.2):
-    data = np.load(file_obj, allow_pickle=True)
-    keys = set(data.files)
+def load_image_npz(file_obj, seed=None, *, max_train_samples=None, max_test_samples=None):
+    test_start = None
+    with np.load(file_obj, allow_pickle=True) as data:
+        keys = set(data.files)
+        if {"x_train", "y_train", "x_test", "y_test"}.issubset(keys):
+            Xtr, Xte = data["x_train"], data["x_test"]
+            ytr, yte = data["y_train"].reshape(-1), data["y_test"].reshape(-1)
+            if len(Xtr) != len(ytr) or len(Xte) != len(yte):
+                raise ValueError("Each image must have one label in its original partition.")
+            test_start = len(ytr)
+            X = np.concatenate((Xtr, Xte))
+            y = np.concatenate((ytr, yte))
+        elif "y" in keys and ("X" in keys or "x" in keys):
+            X = data["X" if "X" in keys else "x"]
+            y = data["y"].reshape(-1)
+        else:
+            raise ValueError("Image .npz must contain x_train/y_train/x_test/y_test or X/y arrays")
+        class_names = data["class_names"].astype(str).tolist() if "class_names" in keys else None
 
-    if {"x_train", "y_train", "x_test", "y_test"}.issubset(keys):
-        Xtr = data["x_train"]
-        ytr = data["y_train"]
-        Xte = data["x_test"]
-        yte = data["y_test"]
-    elif {"X", "y"}.issubset(keys):
-        X = data["X"]
-        y = data["y"]
-        stratify = y if len(np.unique(y)) > 1 and min(np.bincount(y.astype(int))) >= 2 else None
-        Xtr, Xte, ytr, yte = train_test_split(
-            X, y, test_size=test_size, random_state=seed, stratify=stratify
-        )
-    elif {"x", "y"}.issubset(keys):
-        X = data["x"]
-        y = data["y"]
-        stratify = y if len(np.unique(y)) > 1 and min(np.bincount(y.astype(int))) >= 2 else None
-        Xtr, Xte, ytr, yte = train_test_split(
-            X, y, test_size=test_size, random_state=seed, stratify=stratify
-        )
-    else:
-        raise ValueError("Image .npz must contain x_train/y_train/x_test/y_test or X/y arrays")
-
-    class_names = data["class_names"].astype(str).tolist() if "class_names" in keys else None
-
-    Xtr = np.asarray(Xtr, dtype="float32")
-    Xte = np.asarray(Xte, dtype="float32")
-    ytr = np.asarray(ytr).astype("int64")
-    yte = np.asarray(yte).astype("int64")
-
-    if Xtr.max() > 1.0:
-        Xtr = Xtr / 255.0
-        Xte = Xte / 255.0
-
-    if Xtr.ndim == 3:
-        Xtr = Xtr[..., np.newaxis]
-        Xte = Xte[..., np.newaxis]
-
-    if Xtr.ndim != 4:
+    if X.ndim == 3:
+        X = X[..., np.newaxis]
+    if X.ndim != 4:
         raise ValueError("Image arrays must have shape (samples, height, width) or (samples, height, width, channels)")
 
-    return Xtr, Xte, ytr, yte, class_names
+    # Legacy API limits refer to the training + validation pool and the test set.
+    # Limit the total first so independent truncation cannot change the ratio.
+    limit = len(y)
+    if max_train_samples is not None:
+        limit = min(limit, int(max_train_samples) * 5 // 4)
+    if max_test_samples is not None:
+        limit = min(limit, int(max_test_samples) * 5)
+
+    y = y.astype("int64", copy=False)
+    split = split_data(
+        X, y, seed=seed, stratify=True, test_start=test_start, max_samples=limit
+    )
+    scale = 255.0 if split.train[0].max() > 1.0 else 1.0
+    normalized = DataSplit(*(
+        (images.astype("float32") / scale, labels) for images, labels in split
+    ))
+    num_classes = len(np.unique(y))
+    if not class_names:
+        class_names = [str(i) for i in range(num_classes)]
+    return normalized, class_names, num_classes
 
 
 def build_cnn_image_model(input_shape, num_classes, filters=16, kernel_size=3, dense_units=32):

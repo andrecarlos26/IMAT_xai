@@ -7,9 +7,9 @@ import tempfile
 import time
 import pandas as pd
 import numpy as np
-from sklearn.model_selection import train_test_split
 from tensorflow.keras.callbacks import Callback
 
+from model_analysis_module.data_split import SplitError, split_data
 from model_analysis_module.utils import set_seed
 from model_analysis_module.models import train_mlp
 from model_analysis_module.metrics import (
@@ -336,6 +336,15 @@ def _t(ui_language, pt_text, en_text):
 
 
 
+def _split_summary(split, ui_language):
+    counts = split.counts
+    return _t(
+        ui_language,
+        "Divisão prevista 60% / 20% / 20% | treino={train}, validação={validation}, teste={test}",
+        "Target split 60% / 20% / 20% | training={train}, validation={validation}, test={test}",
+    ).format(**counts)
+
+
 def _build_explanation_payload(
     style,
     objective,
@@ -433,9 +442,9 @@ def upload_mlp():
         objective = request.form.get("objective", "")
         style_free = request.form.get("ex_prompt_custom", "")
 
-        Xtr, Xte, ytr, yte = train_test_split(
-            X, y, test_size=0.2, random_state=seed
-        )
+        split = split_data(X, y, seed=seed)
+        Xtr, ytr = split.train
+        Xte, yte = split.test
 
         progress.update(15, "building_model")
         model = train_mlp(
@@ -455,7 +464,7 @@ def upload_mlp():
             ytr,
             epochs=epochs,
             batch_size=batch_size,
-            validation_split=0.2,
+            validation_data=split.validation,
             verbose=0,
             callbacks=[_EpochProgressCallback(progress, epochs)],
         )
@@ -529,7 +538,7 @@ def upload_mlp():
 
         ctx_train = (
             f"{_t(ui_language, 'Dataset', 'Dataset')}: {_t(ui_language, 'n_amostras', 'n_samples')}={len(X)}, n_features={X.shape[1]}\n"
-            f"Split: train={len(Xtr)}, test={len(Xte)}, {_t(ui_language, 'val=20% do treino', 'val=20% of training')}\n"
+            f"{_split_summary(split, ui_language)}\n"
             f"{_t(ui_language, 'Tempo de treino', 'Training time')}: {_fmt_secs(fit_time)} | {_t(ui_language, 'Melhor época', 'Best epoch')} ({key}): {best_epoch}\n"
             f"{_t(ui_language, 'Treino (última época)', 'Training (last epoch)')}: {last_epoch_stats}\n"
             f"{_t(ui_language, 'Treino (melhor época)', 'Training (best epoch)')}: {best_stats}\n"
@@ -557,9 +566,12 @@ def upload_mlp():
             "explanations": explanations,
             "explainability": artifacts_to_payload(explainability_artifacts),
             "ui_language_used": ui_language,
+            "data_split": split.counts,
             **metrics
         }), 200
 
+    except SplitError as e:
+        return jsonify({"error": str(e)}), 400
     except Exception as e:
         progress.fail()
         return jsonify({"error": f"MLP processing failed: {e}"}), 500
@@ -600,7 +612,7 @@ def upload_rf():
         seed = int(seed_param) if seed_param else None
 
         progress.update(15, "building_model")
-        rf_model, Xtrain, Xtest, ytrain, ytest, rf_stats = train_rf_reg(
+        rf_model, split, rf_stats = train_rf_reg(
             df,
             target,
             n_estimators=n_estimators,
@@ -620,6 +632,9 @@ def upload_rf():
         )
 
         progress.update(67, "evaluating")
+        Xtrain, ytrain = split.train
+        Xval, yval = split.validation
+        Xtest, ytest = split.test
         y_pred = rf_model.predict(Xtest)
         metrics = compute_metrics(ytest, y_pred)
 
@@ -659,8 +674,8 @@ def upload_rf():
                     rf_model,
                     Xtrain,
                     ytrain,
-                    Xtest,
-                    ytest,
+                    Xval,
+                    yval,
                     language=ui_language,
                 ),
                 lambda: shap_or_permutation_tabular(
@@ -692,7 +707,7 @@ def upload_rf():
         )
 
         ctx_train = (
-            f"Split: train={len(Xtrain)}, test={len(Xtest)}\n"
+            f"{_split_summary(split, ui_language)}\n"
             f"{_t(ui_language, 'Tempo de treino', 'Training time')}: {ft_str} | OOB: {oob_str}\n"
             f"{_t(ui_language, 'Árvores', 'Trees')}: avg_depth={rf_stats.get('avg_depth')}, avg_nodes={rf_stats.get('avg_nodes')}\n"
             f"{_t(ui_language, 'Top importâncias (10)', 'Top importances (10)')}: {top_feats}\n"
@@ -719,9 +734,12 @@ def upload_rf():
             "explanations": explanations,
             "explainability": artifacts_to_payload(explainability_artifacts),
             "ui_language_used": ui_language,
+            "data_split": split.counts,
             **metrics
         }), 200
 
+    except SplitError as e:
+        return jsonify({"error": str(e)}), 400
     except Exception as e:
         progress.fail()
         return jsonify({"error": f"Random Forest processing failed: {e}"}), 500
@@ -773,25 +791,18 @@ def upload_cnn():
     try:
         if input_type == "image":
             try:
-                Xtr, Xte, ytr, yte, class_names = load_image_npz(file, seed=seed)
+                split, class_names, num_classes = load_image_npz(
+                    file,
+                    seed=seed,
+                    max_train_samples=request.form.get("max_train_samples"),
+                    max_test_samples=request.form.get("max_test_samples"),
+                )
             except Exception as e:
                 return jsonify({"error": f"Failed to read image dataset (.npz): {e}"}), 400
 
+            Xtr, ytr = split.train
+            Xte, yte = split.test
             set_seed(seed)
-            num_classes = int(len(np.unique(np.concatenate([ytr, yte]))))
-            if not class_names:
-                class_names = [str(i) for i in range(num_classes)]
-
-            # Mantém o teste rápido para uso didático da IMAT. O arquivo default já vem reduzido.
-            max_train = int(request.form.get("max_train_samples", 1200))
-            max_test = int(request.form.get("max_test_samples", 300))
-            if len(Xtr) > max_train:
-                Xtr = Xtr[:max_train]
-                ytr = ytr[:max_train]
-            if len(Xte) > max_test:
-                Xte = Xte[:max_test]
-                yte = yte[:max_test]
-
             progress.update(15, "building_model")
             model = build_cnn_image_model(
                 input_shape=Xtr.shape[1:],
@@ -807,7 +818,7 @@ def upload_cnn():
                 ytr,
                 epochs=epochs,
                 batch_size=batch_size,
-                validation_split=0.2,
+                validation_data=split.validation,
                 verbose=0,
                 callbacks=[_EpochProgressCallback(progress, epochs)],
             )
@@ -878,7 +889,7 @@ def upload_cnn():
             )
 
             ctx_train = (
-                f"Split: train={len(Xtr)}, test={len(Xte)}, {_t(ui_language, 'val=20% do treino', 'val=20% of training')} | balance_train={balance}\n"
+                f"{_split_summary(split, ui_language)} | balance_train={balance}\n"
                 f"{_t(ui_language, 'Tempo de treino', 'Training time')}: {_fmt_secs(fit_time)} | {_t(ui_language, 'Melhor época', 'Best epoch')} ({key}): {best_epoch}\n"
                 f"{_t(ui_language, 'Treino (última época)', 'Training (last epoch)')}: {last_epoch_stats}\n"
                 f"{_t(ui_language, 'Treino (melhor época)', 'Training (best epoch)')}: {best_stats}\n"
@@ -905,6 +916,7 @@ def upload_cnn():
                 "explanations": explanations,
                 "explainability": artifacts_to_payload(explainability_artifacts),
                 "ui_language_used": ui_language,
+                "data_split": split.counts,
                 **metrics_out,
             }), 200
 
@@ -918,7 +930,7 @@ def upload_cnn():
             vocab_size = int(request.form.get("vocab_size", 5000))
             maxlen = int(request.form.get("maxlen", 100))
 
-            tok, Xtr, Xte, ytr, yte, raw_te = prepare_text_data(
+            tok, split, raw_te = prepare_text_data(
                 df,
                 text_col,
                 target_col,
@@ -926,6 +938,8 @@ def upload_cnn():
                 maxlen,
                 seed=seed
             )
+            Xtr, ytr = split.train
+            Xte, yte = split.test
 
             set_seed(seed)
             progress.update(15, "building_model")
@@ -943,7 +957,7 @@ def upload_cnn():
                 ytr,
                 epochs=epochs,
                 batch_size=batch_size,
-                validation_split=0.2,
+                validation_data=split.validation,
                 verbose=0,
                 callbacks=[_EpochProgressCallback(progress, epochs)],
             )
@@ -1045,7 +1059,7 @@ def upload_cnn():
             )
 
             ctx_train = (
-                f"Split: train={len(Xtr)}, test={len(Xte)}, {_t(ui_language, 'val=20% do treino', 'val=20% of training')} | balance_train={balance}\n"
+                f"{_split_summary(split, ui_language)} | balance_train={balance}\n"
                 f"{_t(ui_language, 'Tempo de treino', 'Training time')}: {_fmt_secs(fit_time)} | {_t(ui_language, 'Melhor época', 'Best epoch')} ({key}): {best_epoch}\n"
                 f"{_t(ui_language, 'Treino (última época)', 'Training (last epoch)')}: {last_epoch_stats}\n"
                 f"{_t(ui_language, 'Treino (melhor época)', 'Training (best epoch)')}: {best_stats}\n"
@@ -1073,6 +1087,7 @@ def upload_cnn():
                 "explanations": explanations,
                 "explainability": artifacts_to_payload(explainability_artifacts),
                 "ui_language_used": ui_language,
+                "data_split": split.counts,
                 **metrics_out
             }), 200
 
@@ -1094,12 +1109,9 @@ def upload_cnn():
 
             X = features.reshape(features.shape[0], features.shape[1], 1)
 
-            Xtr, Xte, ytr, yte = train_test_split(
-                X,
-                y,
-                test_size=0.2,
-                random_state=seed
-            )
+            split = split_data(X, y, seed=seed, stratify=(task == "binary"))
+            Xtr, ytr = split.train
+            Xte, yte = split.test
 
             set_seed(seed)
             progress.update(15, "building_model")
@@ -1117,7 +1129,7 @@ def upload_cnn():
                 ytr,
                 epochs=epochs,
                 batch_size=batch_size,
-                validation_split=0.2,
+                validation_data=split.validation,
                 verbose=0,
                 callbacks=[_EpochProgressCallback(progress, epochs)],
             )
@@ -1233,7 +1245,7 @@ def upload_cnn():
             )
 
             ctx_train = (
-                f"Split: train={len(Xtr)}, test={len(Xte)}, {_t(ui_language, 'val=20% do treino', 'val=20% of training')}\n"
+                f"{_split_summary(split, ui_language)}\n"
                 f"{_t(ui_language, 'Tempo de treino', 'Training time')}: {_fmt_secs(fit_time)} | {_t(ui_language, 'Melhor época', 'Best epoch')} ({key}): {best_epoch}\n"
                 f"{_t(ui_language, 'Treino (última época)', 'Training (last epoch)')}: {last_epoch_stats}\n"
                 f"{_t(ui_language, 'Treino (melhor época)', 'Training (best epoch)')}: {best_stats}\n"
@@ -1260,12 +1272,15 @@ def upload_cnn():
                 "explanations": explanations,
                 "explainability": artifacts_to_payload(explainability_artifacts),
                 "ui_language_used": ui_language,
+                "data_split": split.counts,
                 **metrics_out
             }), 200
 
         else:
             return jsonify({"error": "input_type must be text, numeric or image"}), 400
 
+    except SplitError as e:
+        return jsonify({"error": str(e)}), 400
     except Exception as e:
         progress.fail()
         return jsonify({"error": f"CNN processing failed: {e}"}), 500

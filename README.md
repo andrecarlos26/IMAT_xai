@@ -12,8 +12,9 @@ The bundled examples demonstrate memory usage prediction, next-day closing price
 .
 ├── app.py                              # Flask application and analysis endpoints
 ├── requirements.txt                    # Dependency snapshot included in the archive
-├── paths.txt                           # Original deployment notes
+├── tests/test_data_split.py            # Tests for data partitioning and model inputs
 ├── model_analysis_module/
+│   ├── data_split.py                   # Shared training, validation and test partitions
 │   ├── models.py                       # MLP construction and intermediate outputs
 │   ├── random_forest.py                # Random Forest training and tree diagrams
 │   ├── cnn.py                          # CNN models for text, numeric data, and images
@@ -64,7 +65,7 @@ IMAT supports exploratory analysis and demonstrations by presenting model result
 Additional diagnostics include:
 
 - **Learning curves:** Training and validation loss for neural networks.
-- **Forest error curves:** Training and test MSE as trees are added to the prediction ensemble.
+- **Forest error curves:** Training and validation MSE as trees are added to the prediction ensemble.
 - **Confusion matrices:** Classification errors, or agreement between discretized value bands for regression.
 - **Reliability diagnostics:** Probability calibration for classification and prediction-versus-observation analysis for regression.
 
@@ -94,16 +95,16 @@ It also serves the interface, provides a health endpoint, and stores temporary p
 
 ### 3. `model_analysis_module/random_forest.py`
 
-- `train_rf_reg(...)`: Trains a regression forest with an 80/20 train/test split and returns training statistics, including out-of-bag score.
+- `train_rf_reg(...)`: Fits a regression forest on the training partition and returns the model, the three partitions and training statistics, including the out-of-bag score.
 - Supports progress updates based on completed tree batches.
 - `create_rf_flowchart_full_reg(...)` and `create_rf_flowchart_summary_reg(...)`: Generate illustrative tree diagrams.
 
 ### 4. `model_analysis_module/cnn.py`
 
-- `prepare_text_data(...)`: Cleans text, tokenizes it, pads sequences, and creates a stratified train/test split.
+- `prepare_text_data(...)`: Splits the raw texts, learns the vocabulary from training texts, then encodes and pads each partition.
 - `build_cnn_text_model(...)`: Builds an embedding and Conv1D network for binary text classification.
 - `build_cnn_numeric_model(...)`: Builds a Conv1D network for regression or binary classification.
-- `load_image_npz(...)`: Loads image arrays, normalizes pixel values, and adjusts channel dimensions.
+- `load_image_npz(...)`: Loads and splits image arrays, normalizes pixel values using the training scale, and adjusts channel dimensions.
 - `build_cnn_image_model(...)`: Builds a Conv2D network with pooling, dense layers, dropout, and a softmax output.
 - Provides summarized and detailed CNN architecture diagrams.
 
@@ -152,7 +153,7 @@ It also handles language confirmation, progress polling, metric formatting, shor
 | `software_aging_imat.csv` | 6,000 records, 10 columns | MLP regression / `Memory_Usage` |
 | `stock_market_imat.csv` | 2,484 records, 68 columns | Random Forest regression / `Close_tomorrow` |
 | `breast_cancer_imat.csv` | 569 records, 61 columns | Optional numeric CNN binary classification / `diagnosis` |
-| `mnist_imat_sample.npz` | 1,437 training images, 360 test images, 10 classes | CNN image classification / labels inside the NPZ |
+| `mnist_imat_sample.npz` | 1,797 images, 10 classes | CNN image classification / labels inside the NPZ |
 
 The interface automatically attaches a dataset when a model preset is selected.
 
@@ -160,7 +161,7 @@ The interface automatically attaches a dataset when a model preset is selected.
 - **Random Forest:** 100 trees, maximum depth 4, seed 42.
 - **CNN images:** 16 initial filters, kernel size 3, 32 dense units, 3 epochs, batch size 32, seed 42.
 
-The image workflow uses configurable sample limits. Its default limits are **1,200 training-pool images and 300 test images**. Twenty percent of the selected training pool is reserved for validation.
+The image preset uses all 1,797 images. Of the 1,437 images in the original training pool, 1,078 are used for training and 359 for validation. The original 360 test images stay in the test set.
 
 ---
 
@@ -182,6 +183,7 @@ Run commands from the directory containing `app.py`.
 **Linux / macOS:**
 
 ```bash
+cd "IMAT_xai"
 python3.10 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
@@ -190,6 +192,7 @@ python -m pip install --upgrade pip
 **Windows PowerShell:**
 
 ```powershell
+cd "IMAT_xai"
 py -3.10 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
@@ -208,7 +211,7 @@ python -m pip check
 
 SHAP is optional at runtime because tabular diagnostics provide a permutation fallback.
 
-**About the included snapshot:** `requirements_new.txt` contains TensorFlow 2.11, Keras 2.11, NumPy 1.26.4, and `tensorflow-intel`, alongside other pinned packages. Review its version and platform compatibility before using it as an installation lockfile. Keep that snapshot separate from the example baseline above.
+**About the included snapshot:** `requirements.txt` contains TensorFlow 2.11, Keras 2.11, NumPy 1.26.4, and `tensorflow-intel`, alongside other pinned packages. Review its version and platform compatibility before using it as an installation lockfile. Keep that snapshot separate from the example baseline above.
 
 The baseline uses TensorFlow 2.15.1 to retain Keras 2 APIs. See the official [TensorFlow / Keras compatibility documentation](https://keras.io/getting_started/#tensorflow--keras-2-backwards-compatibility).
 
@@ -241,15 +244,7 @@ Graphviz is still required because the backend generates flowcharts even while t
 
 ### 4) Configure Textual Explanations
 
-The supplied `model_analysis_module/explanation.py` assigns the API key directly in the source. **Remove that inline credential and rotate it before sharing the project.**
-
-To use an environment variable, replace the existing `OPENAI_API_KEY` assignment with:
-
-```python
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
-```
-
-Then configure your own key before starting Flask.
+To enable textual explanations, set the `OPENAI_API_KEY` environment variable before starting Flask.
 
 **Linux / macOS:**
 
@@ -277,7 +272,7 @@ Other settings already read environment variables:
 
 `OPENAI_PROJECT` and `OPENAI_ORGANIZATION` are optional. Short explanations use a separate request capped at 900 output tokens.
 
-After replacing the key assignment, leaving the key unset allows training, metrics, and diagnostics to run with configuration messages in the explanation panels. Errors from a configured API request propagate as processing errors.
+Leaving the key unset allows training, metrics, and diagnostics to run with configuration messages in the explanation panels. Errors from a configured API request propagate as processing errors.
 
 ### 5) Start the Application
 
@@ -314,11 +309,11 @@ waitress-serve --listen=127.0.0.1:5000 --threads=4 app:app
 1. Select **MLP**, **Random Forest**, or **CNN**.
 2. Keep the automatically attached dataset or upload your own compatible file.
 3. For CSV input, open the preview and select the target column. For text CNNs, also set the text column and use binary labels.
-4. Review the prefilled hyperparameters. For image CNNs, review the sample limits.
+4. Review the prefilled hyperparameters.
 5. Set the experiment objective, interface language, and explanation style.
 6. Click **Run** or **Executar**.
 7. Follow the progress dialog until processing finishes.
-8. Review the metrics and switch between **Short** and **Detailed** explanations. Expand diagnostic charts in detailed mode as needed.
+8. Review the sample counts and metrics, then switch between **Short** and **Detailed** explanations. Expand diagnostic charts in detailed mode as needed.
 
 For a numeric CNN classification example, upload `breast_cancer_imat.csv`, select numeric input, choose binary classification, and set `diagnosis` as the target.
 
@@ -345,7 +340,7 @@ Model-specific fields include:
 
 Pass `progress_id` as a query parameter to enable polling. It must contain 8–80 letters, digits, underscores, or hyphens.
 
-Successful responses contain task-specific metrics, `explanation`, `short_explanation`, `explanations`, `explainability`, `ui_language_used`, and the Base64 PNG fields `summarized` and `detailed`.
+Successful responses contain `data_split` (integer counts for `train`, `validation` and `test`), task-specific metrics, `explanation`, `short_explanation`, `explanations`, `explainability`, `ui_language_used`, and the Base64 PNG fields `summarized` and `detailed`.
 
 ---
 
@@ -357,15 +352,24 @@ Successful responses contain task-specific metrics, `explanation`, `short_explan
 
 **Image NPZ:** Supply `x_train`, `y_train`, `x_test`, and `y_test`, or a combined `X`/`y` or `x`/`y` pair. Optional `class_names` labels can describe the classes. Images must use `(samples, height, width)` or `(samples, height, width, channels)` arrays, with contiguous integer class labels starting at zero.
 
-### Current Split Behavior
+### Training, validation and test sets
 
-| Workflow | Implemented split |
-| --- | --- |
-| MLP and numeric/text CNN | 80% training pool, 20% test. Validation uses 20% of the training pool, giving approximately 64% train / 16% validation / 20% test. |
-| Random Forest | 80% train / 20% test, with out-of-bag scoring |
-| Image CNN | Preserves supplied train/test arrays, or creates an 80/20 split, then applies sample limits and reserves 20% of the selected training pool for validation |
+Every model uses **60% for training, 20% for validation and 20% for testing**. The split is computed after input cleaning. Training receives the nearest whole number of samples to 60% of the total. The rest is divided equally, with any odd sample assigned to testing. At least three samples are required, with one or more in each partition.
 
-The interface displays a 60/20/20 split banner. The table above describes the current backend behavior.
+| Example | Total | Train | Validation | Test |
+| --- | ---: | ---: | ---: | ---: |
+| MLP (memory usage) | 6,000 | 3,600 | 1,200 | 1,200 |
+| Random Forest (closing price) | 2,484 | 1,490 | 497 | 497 |
+| CNN (images) | 1,797 | 1,078 | 359 | 360 |
+| CNN (numeric, binary) | 569 | 341 | 114 | 114 |
+
+- **Reproducibility.** Set a seed to repeat the split. Classification uses stratified sampling when class counts and partition sizes permit it.
+- **Neural networks.** Keras receives the validation partition explicitly at each epoch. Only training texts contribute to the tokenizer vocabulary.
+- **Random Forest.** The error curve compares training and validation MSE. The best tree count is a diagnostic. The fitted forest keeps the requested tree count. Out-of-bag scoring uses only training data.
+- **Evaluation.** The performance metrics shown in the results and the prediction diagnostics use the test partition. The results also show all three sample counts.
+- **Image files.** The app keeps an existing test partition when its size matches the split. If the supplied proportions are incompatible, it repartitions the combined samples. The interface uses the full dataset. API clients can still cap the combined training and validation pool with `max_train_samples` or the test set with `max_test_samples`. These limits reduce the total sample count before splitting.
+
+Run the split tests from the directory containing `app.py` with `python -m unittest discover -s tests -v`.
 
 For time series or forecasting experiments, prepare temporal splits and predictor selection outside the current random-split workflow. The stock example includes `TargetUp`, which should be reviewed for target leakage before using the results to evaluate forecasting performance.
 

@@ -1605,8 +1605,6 @@
 
               <div id="cnn-image-fields" style="display:none;">
                 <p id="cnn-image-help" class="field-help"></p>
-                <input type="hidden" id="max_train_samples" value="1200">
-                <input type="hidden" id="max_test_samples" value="300">
               </div>
             </div>
 
@@ -1788,6 +1786,7 @@
         htmlLang: 'en',
         title: 'IMAT - Interpretable Model Analysis Tool',
         description: 'Upload a dataset, choose the model, and visualize the decision process.',
+        splitLabels: { train: 'Training', validation: 'Validation', test: 'Test' },
         dataSplitInfo: 'The data are divided into: training (60%), validation (20%), and testing (20%).',
         tabs: {
           config: 'Configuration',
@@ -1896,7 +1895,7 @@
           }
         },
         tooltips: {
-          file: 'Upload the dataset used in training and testing. CSV is used for tabular/text data; .npz is used for image data.',
+          file: 'Upload the dataset used for training, validation, and testing. CSV is used for tabular/text data; .npz is used for image data.',
           objective: 'Describe what you want to analyze, predict, or understand. It guides the final textual explanation.',
           explanationStyle: 'Defines the tone and format of the final explanation.',
           explanationCustom: 'Use this field only when "Custom style" is selected to describe tone, detail level, or focus.',
@@ -2099,6 +2098,7 @@
         htmlLang: 'pt-BR',
         title: 'IMAT - Ferramenta de Análise de Modelos Interpretáveis',
         description: 'Envie um CSV, escolha o modelo e visualize o processo de decisão.',
+        splitLabels: { train: 'Treino', validation: 'Validação', test: 'Teste' },
         dataSplitInfo: 'Os dados são divididos em: treino (60%), validação (20%) e teste (20%)',
         tabs: {
           config: 'Configuração',
@@ -2206,7 +2206,7 @@
           }
         },
         tooltips: {
-          file: 'Carrega o dataset usado no treinamento e teste. CSV é usado para dados tabulares/texto; .npz é usado para imagens.',
+          file: 'Carrega o dataset usado para treino, validação e teste. CSV é usado para dados tabulares/texto; .npz é usado para imagens.',
           objective: 'Descreve o que você deseja analisar, prever ou compreender. Esse campo orienta a explicação textual final.',
           explanationStyle: 'Define o tom e o formato da explicação textual final.',
           explanationCustom: 'Use este campo apenas quando "Estilo próprio" estiver selecionado para descrever tom, nível de detalhe ou foco.',
@@ -3585,7 +3585,7 @@
       const joined = `${key} ${title} ${kind}`;
 
       if (joined.includes('rf_tree')) {
-        return ['árvore', 'árvores', 'tree', 'trees', 'ensemble', 'floresta', 'forest', 'mse', 'teste', 'test', 'treino', 'training'];
+        return ['árvore', 'árvores', 'tree', 'trees', 'ensemble', 'floresta', 'forest', 'mse', 'validação', 'validation', 'treino', 'training'];
       }
 
       if (joined.includes('loss') || joined.includes('training_curve')) {
@@ -3936,6 +3936,14 @@
         .filter(key => Object.prototype.hasOwnProperty.call(data || {}, key) && hasMetricValue(data[key]))
         .map(key => `<p>${escapeHtml(labels[key] || key)}: ${toFixedSafe(data[key], 2)}</p>`);
 
+      if (data?.data_split) {
+        const counts = data.data_split;
+        const format = new Intl.NumberFormat(t('htmlLang'));
+        const parts = ['train', 'validation', 'test'].map(key =>
+          `${t('splitLabels')[key]}: ${format.format(counts[key])}`
+        );
+        rows.push(`<p>${escapeHtml(parts.join(' · '))}</p>`);
+      }
       metricsEl.innerHTML = rows.length ? rows.join('') : '<p>—</p>';
     }
 
@@ -4524,8 +4532,6 @@
           formData.append('threshold', document.getElementById('threshold').value || '0.5');
         } else if (inputType === 'image') {
           formData.append('task', 'multiclass');
-          formData.append('max_train_samples', document.getElementById('max_train_samples').value || '1200');
-          formData.append('max_test_samples', document.getElementById('max_test_samples').value || '300');
         } else {
           formData.append('target_variable', document.getElementById('target_variable_cnn_num').value);
           formData.append('task', document.getElementById('cnn_task').value);
